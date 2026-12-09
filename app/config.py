@@ -76,7 +76,7 @@ def load() -> Settings:
         password_hash=password_hash,
         session_days=_int("SESSION_DAYS", 30),
         cookie_secure=_bool("COOKIE_SECURE", True),
-        trusted_proxy_nets=_networks("TRUSTED_PROXY_NETS", "172.31.250.0/24"),
+        trusted_proxy_nets=_networks("TRUSTED_PROXY_NETS", "172.31.250.2/32"),
         login_max_fails=_int("LOGIN_MAX_FAILS", 5),
         login_lock_steps=_int_list("LOGIN_LOCK_STEPS", "900,3600,21600,86400"),
         global_max_fails=_int("LOGIN_GLOBAL_MAX_FAILS", 30),

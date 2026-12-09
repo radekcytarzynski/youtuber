@@ -5,12 +5,14 @@ Prywatna przejściówka do słuchania i oglądania YouTube przez własny serwer.
 YouTube podaje obraz i dźwięk jako osobne strumienie, więc przy wideo serwer łączy je w locie przez ffmpeg (bez przekodowania, niskie użycie CPU). Taki strumień nie obsługuje przewijania w samym odtwarzaczu, dlatego pod wideo jest osobny suwak pozycji: przesunięcie go uruchamia strumień od nowa od wybranej sekundy (start od najbliższej wcześniejszej klatki kluczowej, czyli zwykle kilka sekund wcześniej).
 
 ```
-Internet ──TCP 443/80──> [Caddy] ──sieć wewnętrzna──> [app: FastAPI + yt-dlp]
+Internet ──TCP 443/80──> [Caddy (projekt edge)] ──sieć yt-proxy-edge──> [app: FastAPI + yt-dlp]
+                                │
+                                └──własne sieci──> [inne projekty]
 ```
 
-- **Caddy**: HTTPS (certyfikat Let's Encrypt), nagłówki bezpieczeństwa.
-- **app**: logowanie z blokadą prób, wyszukiwarka, kanały, strumień audio. Nie wystawia żadnego portu na hosta.
-- Osobna sieć Dockera i osobne wolumeny: brak dostępu do innych usług na serwerze (Immich, Nextcloud).
+- **Caddy**: wspólny dla wszystkich projektów na serwerze, w osobnym projekcie (repozytorium) edge. Obsługuje HTTPS (certyfikaty Let's Encrypt). Ten projekt dostarcza mu tylko swój blok domeny: [caddy/site.caddy](caddy/site.caddy) (nagłówki bezpieczeństwa, CSP, strumieniowanie bez buforowania).
+- **app**: logowanie z blokadą prób, wyszukiwarka, kanały, strumień audio i wideo. Nie wystawia żadnego portu na hosta.
+- Każdy projekt ma własną sieć, do której dołącza tylko Caddy, oraz osobne wolumeny. Projekty nie widzą się nawzajem (np. Immich, Nextcloud), a aplikacja ufa nagłówkowi `X-Forwarded-For` wyłącznie od stałego adresu Caddy (`172.31.250.2`).
 
 ## Instalacja
 
@@ -57,6 +59,23 @@ chmod 600 .env
 
 ### 4. Uruchomienie
 
+Najpierw ten projekt, bo to on tworzy sieć `yt-proxy-edge`:
+
+```bash
+docker compose up -d
+```
+
+### 5. Wspólny Caddy (edge)
+
+Jeśli edge już działa na serwerze, wystarczy go podpiąć. W przeciwnym razie najpierw skopiuj szablon `edge` (np. do `/opt/edge`) i utwórz w nim `.env` z `.env.example`. Potem:
+
+- w `.env` edge: `YT_DOMAIN=yt.example.com` i `YT_DIR` (ścieżka do tego projektu, np. `/opt/yt-proxy`),
+- w `docker-compose.yml` edge: montowanie `${YT_DIR}/caddy` i sieć `yt-proxy-edge` z adresem `172.31.250.2` (w szablonie są już wpisane).
+
+```bash
+cd /opt/edge
+```
+
 ```bash
 docker compose up -d
 ```
@@ -68,6 +87,12 @@ docker compose logs -f caddy
 ```
 
 Potem otwórz https://yt.example.com.
+
+Po zmianie [caddy/site.caddy](caddy/site.caddy) wystarczy przeładować konfigurację (w katalogu edge):
+
+```bash
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
 
 ## Utrzymanie
 
@@ -131,7 +156,10 @@ Nieudane logowania mają postać `login_failed ip=...`, a blokady `login_locked 
 
 - **„YouTube zablokował zapytanie (weryfikacja anty-bot)”**: YouTube uznał zapytania za automatyczne. Zwykle mija samo; pomaga też aktualizacja yt-dlp.
 - **Caddy nie dostaje certyfikatu**: sprawdź, czy DNS wskazuje na Twoje IP i czy router przekierowuje port 80.
-- **Kolizja podsieci Dockera** (`Pool overlaps with other one`): zmień `172.31.250.0/24` w `docker-compose.yml` i tak samo `TRUSTED_PROXY_NETS` w `.env`.
+- **Kolizja podsieci Dockera** (`Pool overlaps with other one`): zmień podsieć i `ip_range` w `docker-compose.yml`, adres Caddy (`ipv4_address`) w compose edge i `TRUSTED_PROXY_NETS` w `.env`. Adres Caddy musi leżeć w podsieci, ale poza `ip_range`.
+- **Edge nie startuje: `network yt-proxy-edge declared as external, but could not be found`**: najpierw uruchom ten projekt (`docker compose up -d`), bo to on tworzy sieć.
+- **`docker compose down` kończy się `Resource is still in use`**: sieci `yt-proxy-edge` nie da się usunąć, dopóki jest do niej podłączony Caddy. Kontener aplikacji i tak zostaje usunięty, a kolejne `docker compose up -d` użyje istniejącej sieci. Do aktualizacji wystarcza `docker compose up -d app`.
+- **Blokady logowania obejmują wszystkich naraz albo w logach jest IP `172.31.250.x`**: Caddy nie ma adresu `172.31.250.2` albo `TRUSTED_PROXY_NETS` się z nim nie zgadza. Aplikacja widzi wtedy adres Caddy zamiast adresu klienta.
 - **Wideo nie działa w Safari (iPhone, iPad, Mac)**: Safari wymaga, żeby serwer obsługiwał zapytania o fragmenty pliku (Range), a łączony w locie strumień wideo tego nie umożliwia. Tryb „Audio” działa normalnie.
 - **„Za dużo równoczesnych strumieni wideo”**: jednocześnie działają najwyżej 3 procesy ffmpeg (`MAX_FFMPEG` w `app/youtube.py`).
 - **Ekran logowania po każdym odświeżeniu**: strona musi być otwierana przez `https://`, bo ciasteczko sesji ma flagę `Secure`.
@@ -145,4 +173,4 @@ Nieudane logowania mają postać `login_failed ip=...`, a blokady `login_locked 
         - 8.8.8.8
   ```
 
-  Potem `docker compose up -d app`. Nazwy wewnętrzne (np. `app` dla Caddy) nadal działają przez DNS Dockera.
+  Potem `docker compose up -d app`. Nazwy wewnętrzne (np. `yt-proxy-app` dla Caddy) nadal działają przez DNS Dockera.

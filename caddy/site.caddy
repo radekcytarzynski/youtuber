@@ -1,4 +1,6 @@
-{$DOMAIN} {
+# Blok domeny dla wspólnego Caddy (projekt edge). Edge montuje ten katalog jako
+# /etc/caddy/sites/youtuber i importuje plik; YT_DOMAIN ustawia się w .env edge.
+{$YT_DOMAIN} {
 	encode zstd gzip
 
 	header {
@@ -15,7 +17,8 @@
 		max_size 16KB
 	}
 
-	reverse_proxy app:8000 {
+	# Alias z docker-compose.yml: Caddy jest w sieciach wielu projektów, więc nie "app".
+	reverse_proxy yt-proxy-app:8000 {
 		# Natychmiastowe przekazywanie danych audio, bez buforowania.
 		flush_interval -1
 	}
